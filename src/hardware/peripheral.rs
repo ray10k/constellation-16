@@ -5,16 +5,16 @@ use crate::word::Word;
 /// Description for a peripheral, contains the information needed for HWQ instructions.
 pub struct PeripheralInfo {
     ///Unique identifier for the hardware, for the given manufacturer.
-    pub hardware_id:u32,
+    pub hardware_id: u32,
     ///16-bit version number for the current firmware/revision.
-    pub version_id:u16,
+    pub version_id: u16,
     ///Unique identifier for a given manufacturer.
-    pub manufact_id:u32
+    pub manufact_id: u32,
 }
 
 impl PeripheralInfo {
     ///Convenience function to split the data in the struct into 16-bit `Word`s.
-    pub fn to_words(&self) -> [Word;5] {
+    pub fn to_words(&self) -> [Word; 5] {
         [
             Word((self.hardware_id & 0xffff) as u16),
             Word(((self.hardware_id & 0xffff0000) >> 16) as u16),
@@ -27,7 +27,7 @@ impl PeripheralInfo {
 
 pub trait Peripheral {
     /// Called when the peripheral is initialized, or when the clock speed of the system changes.
-    fn init(&mut self, ticks_per_second:usize);
+    fn init(&mut self, ticks_per_second: usize);
 
     /// Called after each processor tick. If the peripheral emits an interrupt, return Some(message).
     fn tick(&mut self, memory: &mut [Word]) -> Option<Word>;

@@ -1,14 +1,14 @@
-use std::ops::{Add, AddAssign, BitAnd, Deref, DerefMut, Sub, SubAssign};
 use std::fmt::Display;
+use std::ops::{Add, AddAssign, BitAnd, Deref, DerefMut, Sub, SubAssign};
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Copy, Clone)]
 pub struct Word(pub u16);
 
-pub const ZERO:Word = Word(0);
+pub const ZERO: Word = Word(0);
 
 impl Display for Word {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f,"{:04x}",self.0)
+        write!(f, "{:04x}", self.0)
     }
 }
 

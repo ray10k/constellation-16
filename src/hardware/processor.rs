@@ -660,7 +660,13 @@ impl VirtualCpu {
 
     ///Store a value in the correct location, according to the provided `BOperand`. `a_next_word` should be set to the result
     /// of calling `uses_next_word()` on the `AOperand` instance for this instruction.
-    pub(crate) fn store_value(&mut self, operand: &BOperand, memory: Memory, a_next_word: bool, value: Word) {
+    pub(crate) fn store_value(
+        &mut self,
+        operand: &BOperand,
+        memory: Memory,
+        a_next_word: bool,
+        value: Word,
+    ) {
         match operand {
             BOperand::RegA => self.registers.reg_a = value,
             BOperand::RegB => self.registers.reg_b = value,
