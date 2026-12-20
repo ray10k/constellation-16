@@ -84,18 +84,87 @@ impl<'a> AssemblyToken<'a> {
             }
             retval.push(Self::Operand(&remainder[0..end]));
             //Now to figure out what's *in* the operand. Since this may need to be done twice, let's do it in a function.
-            retval.append(&mut Self::parse_operand(&remainder[0..end]));
+            let (mut tokens,mut remainder) = Self::parse_operand(&remainder[0..end]);
+            retval.append(&mut tokens);
 
             //Maybe a second operand. Check if that's so.
-            remainder = &remainder[end..].trim();
+            if remainder.chars().next().unwrap_or(' ') == ',' {
+                remainder = &remainder[1..].trim();
+            } else {
+                break;
+            }
+
         }
 
         retval
     }
 
-    fn parse_operand(line: &'a str) -> Vec<Self> {
+    fn parse_operand(line: &'a str) -> (Vec<Self>,&'a str) {
         let mut retval = Vec::new();
-        //todo: implement.
-        retval
+        //The whole "values" table describes which operands can show up.
+        let mut characters = line.chars();
+        //First option: The substring that *should* contain the operand is an empty string.
+        //Just return an empty vec then.
+        if line.trim().len() == 0 {
+            return (retval, line);
+        }
+        let first_char = characters.next();
+        match first_char {
+            Some('A') | Some('B') | Some('C') | Some('X') | Some('Y') | Some('Z') | Some('I') | Some('J') => {
+                //Direct-access to a general-purpose register.
+                retval.push(Self::NormalRegister(&line[0..1]));
+                return (retval,&line[1..].trim());
+            },
+            Some('S') | Some('E') => {
+                //Direct-access to SP/EX special registers. PC gets handled elsewhere.
+                retval.push(Self::SpecialRegister(&line[0..2]));
+                return (retval,&line[2..].trim());
+            },
+            Some('P') => {
+                //Can be PC, *or* one of PUSH, POP, PEEK, PICK. Second character tells them apart.
+                let second_char = characters.next();
+                match second_char {
+                    Some('C') => {
+                        retval.push(Self::SpecialRegister(&line[0..2]));
+                        return (retval,&line[2..].trim());
+                    },
+                    Some('U') | Some('E') | Some('I') => {
+                        //PUSH/PEEK/PICK
+                        retval.push(Self::StackOperation(&line[0..4]));
+                        return (retval,&line[4..].trim());
+                    },
+                    Some('O') => {
+                        //POP
+                        retval.push(Self::StackOperation(&line[0..3]));
+                        return (retval,&line[3..].trim());
+                    },
+                    _ => ()
+                }
+            },
+            Some('[') => {
+                //De-reference instruction. A lot of the above show up here again.
+                let ref_end = line.find(']');
+                if let None = ref_end {
+                    //Malformed reference without a closing ]. Stop immediately.
+                    return (retval,line);
+                }
+                let deref_str = &line[0..ref_end.unwrap()];
+                retval.push(Self::Dereference(deref_str));
+
+                //Sanity check: is there anything between [ and ]?
+                let end = deref_str.len() - 1;
+                if deref_str[1..end].trim().len() == 0 {
+                    return (retval,&line[deref_str.len()..]);
+                }
+                //Next, *what* is being dereferenced? 3 options: Register (and nothing else), Register plus next word, next word.
+                //The "next word" variant is a BigLiteral in all cases.
+
+            }
+
+            _ => ()
+        }
+
+
+        (retval, line)
     }
 }
