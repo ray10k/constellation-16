@@ -14,7 +14,7 @@
 // assuming that elsewhere in the file there is a label `some_subroutine:`)
 
 /// One meaningful section of a file.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum AssemblyToken<'a> {
     /// A line starting with # as the first non-whitespace character. Skip/ignore during parsing.
     Comment,
@@ -83,23 +83,28 @@ impl<'a> AssemblyToken<'a> {
                 continue;
             }
             retval.push(Self::Operand(&remainder[0..end]));
+            println!("after operand: {remainder}");
             //Now to figure out what's *in* the operand. Since this may need to be done twice, let's do it in a function.
-            let (mut tokens,mut remainder) = Self::parse_operand(&remainder[0..end]);
+            let (mut tokens, mut remainder) = Self::parse_operand(&remainder[0..]);
             retval.append(&mut tokens);
+            println!("After operand-contents: {remainder}");
 
-            //Maybe a second operand. Check if that's so.
-            if remainder.chars().next().unwrap_or(' ') == ',' {
-                remainder = &remainder[1..].trim();
-            } else {
-                break;
+            //Maybe a second operand. Find the first instance of `,` then slice after it and parse.
+            let comma_pos = remainder.trim().find(',');
+
+            if let Some(c_pos) = comma_pos {
+                remainder = &remainder[c_pos + 1..].trim();
+                retval.push(AssemblyToken::Operand(remainder));
+                let (mut tokens, _) = Self::parse_operand(remainder);
+                retval.append(&mut tokens);
             }
-
+            break;
         }
 
         retval
     }
 
-    fn parse_operand(line: &'a str) -> (Vec<Self>,&'a str) {
+    fn parse_operand(line: &'a str) -> (Vec<Self>, &'a str) {
         let mut retval = Vec::new();
         //The whole "values" table describes which operands can show up.
         let mut characters = line.chars();
@@ -110,43 +115,58 @@ impl<'a> AssemblyToken<'a> {
         }
         let first_char = characters.next();
         match first_char {
-            Some('A') | Some('B') | Some('C') | Some('X') | Some('Y') | Some('Z') | Some('I') | Some('J') => {
+            Some('A') | Some('B') | Some('C') | Some('X') | Some('Y') | Some('Z') | Some('I')
+            | Some('J') => {
                 //Direct-access to a general-purpose register.
                 retval.push(Self::NormalRegister(&line[0..1]));
-                return (retval,&line[1..].trim());
-            },
+                println!("whole: {}; saved: {}; remaining: {}",line,&line[0..1],&line[1..]);
+                return (retval, &line[1..].trim());
+            }
             Some('S') | Some('E') => {
                 //Direct-access to SP/EX special registers. PC gets handled elsewhere.
                 retval.push(Self::SpecialRegister(&line[0..2]));
-                return (retval,&line[2..].trim());
-            },
+                return (retval, &line[2..].trim());
+            }
             Some('P') => {
                 //Can be PC, *or* one of PUSH, POP, PEEK, PICK. Second character tells them apart.
                 let second_char = characters.next();
                 match second_char {
                     Some('C') => {
                         retval.push(Self::SpecialRegister(&line[0..2]));
-                        return (retval,&line[2..].trim());
-                    },
-                    Some('U') | Some('E') | Some('I') => {
-                        //PUSH/PEEK/PICK
+                        return (retval, &line[2..].trim());
+                    }
+                    Some('U') | Some('E') => {
+                        //PUSH/PEEK
                         retval.push(Self::StackOperation(&line[0..4]));
-                        return (retval,&line[4..].trim());
-                    },
+                        return (retval, &line[4..].trim());
+                    }
+                    Some('I') => {
+                        //PICK
+                        retval.push(Self::StackOperation(&line[0..4]));
+                        let offset_start = line.find(|c: char| c.is_numeric());
+                        if let Some(position) = offset_start {
+                            let offset_end = (&line[position..])
+                                .find(|c: char| !(c.is_numeric() || c == 'x' || c == 'X'))
+                                .unwrap_or(line[position..].len());
+                            retval.push(Self::BigLiteral(&line[position..position + offset_end]));
+                            return (retval, &line[position + offset_end..]);
+                        }
+                        return (retval, &line[4..]);
+                    }
                     Some('O') => {
                         //POP
                         retval.push(Self::StackOperation(&line[0..3]));
-                        return (retval,&line[3..].trim());
-                    },
-                    _ => ()
+                        return (retval, &line[3..].trim());
+                    }
+                    _ => (),
                 }
-            },
+            }
             Some('[') => {
                 //De-reference instruction. A lot of the above show up here again.
                 let ref_end = line.find(']');
                 if let None = ref_end {
                     //Malformed reference without a closing ]. Stop immediately.
-                    return (retval,line);
+                    return (retval, line);
                 }
                 let deref_str = &line[0..ref_end.unwrap()];
                 retval.push(Self::Dereference(deref_str));
@@ -154,17 +174,65 @@ impl<'a> AssemblyToken<'a> {
                 //Sanity check: is there anything between [ and ]?
                 let end = deref_str.len() - 1;
                 if deref_str[1..end].trim().len() == 0 {
-                    return (retval,&line[deref_str.len()..]);
+                    return (retval, &line[deref_str.len()..]);
                 }
                 //Next, *what* is being dereferenced? 3 options: Register (and nothing else), Register plus next word, next word.
                 //The "next word" variant is a BigLiteral in all cases.
+                let middle_bit = deref_str[1..end].trim();
+                let mut middle_iter = middle_bit.char_indices();
 
+                //If the first character is a number, then this is a [literal] variant.
+                let (_, c) = middle_iter.next().unwrap();
+                if c.is_numeric() {
+                    //The entire remaining string is just the literal value passed in.
+                    retval.push(Self::BigLiteral(middle_bit));
+                    return (retval, &line[ref_end.unwrap() + 1..]);
+                }
+                //If, instead, it is a valid letter for a register, use that and keep going.
+                if "ABCXYZIJ".contains(c) {
+                    retval.push(Self::NormalRegister(&middle_bit[0..1]));
+                    //Next, check if there is a '+' for [register + next word]
+                    if middle_bit.contains('+') {
+                        let plus_position = middle_bit.find('+').unwrap();
+                        retval.push(Self::Plus(&middle_bit[plus_position..plus_position + 1]));
+                        //Check if the remainder of the string is not empty; return the remainder as the literal.
+                        //Yes, [A+0asdf] is valid. Will be rejected on the next step though. Not a concern here.
+                        for (pos, ch) in middle_iter {
+                            if ch.is_numeric() {
+                                retval.push(Self::BigLiteral(&middle_bit[pos..]));
+                                return (retval, &line[deref_str.len()..]);
+                            }
+                        }
+                    }
+                }
+                //otherwise, something is wrong. Exit out.
+                return (retval, &line[deref_str.len()..]);
             }
 
-            _ => ()
+            _ => (),
         }
 
-
         (retval, line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test] 
+    fn test_basic_tokenization() {
+        let test_text = "SET A, B\n#Just some random stuff";
+        let mut result_val = Vec::new();
+        for line in test_text.lines() {
+            result_val.append(&mut AssemblyToken::parse_line(line));
+        }
+        let mut tokens = result_val.into_iter();
+        assert_eq!(Some(AssemblyToken::Opcode("SET")),tokens.next());
+        assert_eq!(Some(AssemblyToken::Operand("A")),tokens.next());
+        assert_eq!(Some(AssemblyToken::NormalRegister("A")),tokens.next());
+        assert_eq!(Some(AssemblyToken::Operand("B")),tokens.next());
+        assert_eq!(Some(AssemblyToken::NormalRegister("B")),tokens.next());
+        assert_eq!(Some(AssemblyToken::Comment),tokens.next());
     }
 }
